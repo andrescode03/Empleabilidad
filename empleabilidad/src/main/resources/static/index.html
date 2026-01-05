@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Project Management System</title>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
+        .hidden { display: none; }
+        .error { color: red; }
+        .section { margin-bottom: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; }
+        input, button { margin: 5px 0; padding: 5px; }
+        .project-item { background: #f9f9f9; padding: 10px; margin: 5px 0; border-left: 5px solid #ccc; cursor: pointer; }
+        .project-item:hover { background: #f0f0f0; }
+        .status-DRAFT { border-color: orange; }
+        .status-ACTIVE { border-color: green; }
+        .task-item { padding: 5px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; }
+        .completed { text-decoration: line-through; color: #888; }
+    </style>
+</head>
+<body>
+    <h1>Project Management</h1>
+
+    <!-- Auth Section -->
+    <div id="auth-section" class="section">
+        <h2>Login / Register</h2>
+        <input type="text" id="username" placeholder="Username">
+        <input type="email" id="email" placeholder="Email (only for register)">
+        <input type="password" id="password" placeholder="Password">
+        <br>
+        <button onclick="login()">Login</button>
+        <button onclick="register()">Register</button>
+        <p id="auth-error" class="error"></p>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="dashboard-section" class="section hidden">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>Projects</h2>
+            <button onclick="logout()">Logout</button>
+        </div>
+        
+        <!-- Create Project -->
+        <div>
+            <input type="text" id="new-project-name" placeholder="New Project Name">
+            <button onclick="createProject()">+ Create Project</button>
+        </div>
+
+        <div id="project-list"></div>
+    </div>
+
+    <!-- Project Details -->
+    <div id="details-section" class="section hidden">
+        <button onclick="showDashboard()">&larr; Back to Dashboard</button>
+        <h2 id="detail-project-name">Project Name</h2>
+        <p>Status: <span id="detail-project-status"></span> <button id="btn-activate" onclick="activateProject()">Activate</button></p>
+        
+        <h3>Tasks</h3>
+        <div>
+            <input type="text" id="new-task-title" placeholder="New Task Title">
+            <button onclick="createTask()">+ Add Task</button>
+        </div>
+        <div id="task-list"></div>
+    </div>
+
+    <script>
+        const API_URL = '/api';
+        let jwt = localStorage.getItem('jwt');
+        let currentProject = null;
+
+        // Init
+        if (jwt) showDashboard();
+
+        // --- AUTH ---
+        async function login() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            try {
+                const res = await fetch(`${API_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    jwt = data.token;
+                    localStorage.setItem('jwt', jwt);
+                    document.getElementById('auth-error').innerText = '';
+                    showDashboard();
+                } else {
+                    throw new Error('Login failed');
+                }
+            } catch (e) {
+                document.getElementById('auth-error').innerText = 'Invalid credentials';
+            }
+        }
+
+        async function register() {
+            const username = document.getElementById('username').value;
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            try {
+                const res = await fetch(`${API_URL}/auth/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, email, password })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    jwt = data.token;
+                    localStorage.setItem('jwt', jwt);
+                    document.getElementById('auth-error').innerText = '';
+                    showDashboard();
+                } else {
+                    document.getElementById('auth-error').innerText = 'Registration failed: ' + (data.error || '');
+                }
+            } catch (e) {
+                document.getElementById('auth-error').innerText = 'Error registering';
+            }
+        }
+
+        function logout() {
+            jwt = null;
+            localStorage.removeItem('jwt');
+            document.getElementById('auth-section').classList.remove('hidden');
+            document.getElementById('dashboard-section').classList.add('hidden');
+            document.getElementById('details-section').classList.add('hidden');
+        }
+
+        // --- DASHBOARD ---
+        function showDashboard() {
+            document.getElementById('auth-section').classList.add('hidden');
+            document.getElementById('dashboard-section').classList.remove('hidden');
+            document.getElementById('details-section').classList.add('hidden');
+            loadProjects();
+        }
+
+        async function loadProjects() {
+            const res = await fetch(`${API_URL}/projects`, {
+                headers: { 'Authorization': `Bearer ${jwt}` }
+            });
+            if (res.status === 403) { logout(); return; }
+            const projects = await res.json();
+            const list = document.getElementById('project-list');
+            list.innerHTML = '';
+            projects.forEach(p => {
+                const div = document.createElement('div');
+                div.className = `project-item status-${p.status}`;
+                div.innerHTML = `<strong>${p.name}</strong> (${p.status})`;
+                div.onclick = () => showProjectDetails(p);
+                list.appendChild(div);
+            });
+        }
+
+        async function createProject() {
+            const name = document.getElementById('new-project-name').value;
+            if (!name) return;
+            const res = await fetch(`${API_URL}/projects`, {
+                method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${jwt}` 
+                },
+                body: JSON.stringify({ name })
+            });
+            if (res.ok) {
+                document.getElementById('new-project-name').value = '';
+                loadProjects();
+            }
+        }
+
+        // --- DETAILS ---
+        function showProjectDetails(project) {
+            currentProject = project;
+            document.getElementById('dashboard-section').classList.add('hidden');
+            document.getElementById('details-section').classList.remove('hidden');
+            
+            document.getElementById('detail-project-name').innerText = project.name;
+            document.getElementById('detail-project-status').innerText = project.status;
+            
+            const btnActivate = document.getElementById('btn-activate');
+            if (project.status === 'ACTIVE') {
+                btnActivate.style.display = 'none';
+            } else {
+                btnActivate.style.display = 'inline-block';
+            }
+            
+            loadTasks(project.id);
+        }
+
+        async function loadTasks(projectId) {
+            // Note: In a real app we would have a GET /projects/{id}/tasks endpoint.
+            // But we didn't explicitly specify "List Tasks" in the requirements, 
+            // only "Create tasks" and "Complete tasks".
+            // WAIT - The requirements said "Listar proyectos, Crear tareas, Completar tareas".
+            // It didn't explicitly say "List Tasks". But how can I complete them if I don't see them?
+            // IMPLICIT REQUIREMENT: We need to fetch tasks for a project.
+            // I haven't implemented GET /projects/{id}/tasks in TaskController yet!
+            // I should assume I need to add that endpoint or I'm blocked properly displaying them.
+            // USE CASE: I'll use a hack or I'll implement it. I SHOULD IMPLEMENT IT.
+            // Let's stub the JS for now and I will go back to Backend to add `GET /projects/{id}/tasks`.
+            
+            const res = await fetch(`${API_URL}/projects/${projectId}/tasks`, {
+                headers: { 'Authorization': `Bearer ${jwt}` }
+            });
+            
+            const list = document.getElementById('task-list');
+            list.innerHTML = '';
+            
+            if (res.ok) {
+                const tasks = await res.json();
+                tasks.forEach(t => {
+                    const div = document.createElement('div');
+                    div.className = 'task-item';
+                    const title = t.completed ? `<span class="completed">${t.title}</span>` : t.title;
+                    const action = t.completed ? 'Done' : `<button onclick="completeTask('${t.id}')">Complete</button>`;
+                    div.innerHTML = `<span>${title}</span> <span>${action}</span>`;
+                    list.appendChild(div);
+                });
+            } else {
+                // If 404/Method not allowed, it means I forgot to implement it.
+                list.innerText = 'No tasks loaded (Endpoint missing?)';
+            }
+        }
+
+        async function createTask() {
+            const title = document.getElementById('new-task-title').value;
+            if (!title) return;
+            const res = await fetch(`${API_URL}/projects/${currentProject.id}/tasks`, {
+                method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${jwt}` 
+                },
+                body: JSON.stringify({ title })
+            });
+            if (res.ok) {
+                document.getElementById('new-task-title').value = '';
+                loadTasks(currentProject.id);
+            }
+        }
+
+        async function completeTask(taskId) {
+            const res = await fetch(`${API_URL}/tasks/${taskId}/complete`, {
+                method: 'PATCH',
+                headers: { 'Authorization': `Bearer ${jwt}` }
+            });
+            if (res.ok) {
+                loadTasks(currentProject.id);
+            } else {
+                const json = await res.json();
+                alert(json.error || 'Error completing task');
+            }
+        }
+
+        async function activateProject() {
+            const res = await fetch(`${API_URL}/projects/${currentProject.id}/activate`, {
+                method: 'PATCH',
+                headers: { 'Authorization': `Bearer ${jwt}` }
+            });
+             if (res.ok) {
+                alert('Project Activated!');
+                // Reload project details to update status
+                // We'd ideally fetch project again.
+                // For now, let's just go back to dashboard.
+                showDashboard();
+            } else {
+                const json = await res.json();
+                alert(json.error || 'Error activating project');
+            }
+        }
+    </script>
+</body>
+</html>
